@@ -1,0 +1,730 @@
+name: Build Joe app
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.7'
+      - name: Write the app files
+        run: |
+          mkdir -p app/src/main/java/com/joe/translate
+          mkdir -p app/src/main/res/drawable
+          mkdir -p app/src/main/res/mipmap-anydpi-v26
+          cat > settings.gradle <<'EOF'
+          pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal() } }
+          dependencyResolutionManagement { repositories { google(); mavenCentral() } }
+          rootProject.name = "Joe"
+          include ':app'
+          EOF
+          cat > build.gradle <<'EOF'
+          plugins { id 'com.android.application' version '8.5.2' apply false }
+          EOF
+          cat > gradle.properties <<'EOF'
+          android.useAndroidX=true
+          org.gradle.jvmargs=-Xmx2g
+          EOF
+          cat > app/build.gradle <<'EOF'
+          plugins { id 'com.android.application' }
+          android {
+            namespace 'com.joe.translate'
+            compileSdk 34
+            defaultConfig {
+              applicationId "com.joe.translate"
+              minSdk 26
+              targetSdk 34
+              versionCode 2
+              versionName "2.0"
+            }
+            compileOptions {
+              sourceCompatibility JavaVersion.VERSION_17
+              targetCompatibility JavaVersion.VERSION_17
+            }
+          }
+          dependencies {
+            implementation 'com.google.mlkit:translate:17.0.3'
+          }
+          EOF
+          cat > app/src/main/res/drawable/ic_j.xml <<'EOF'
+          <vector xmlns:android="http://schemas.android.com/apk/res/android"
+            android:width="108dp"
+            android:height="108dp"
+            android:viewportWidth="108"
+            android:viewportHeight="108">
+            <path
+              android:pathData="M62,30 L62,62 Q62,78 50,78 Q40,78 37,68"
+              android:strokeColor="#FFFFFF"
+              android:strokeWidth="13"
+              android:strokeLineCap="round"
+              android:strokeLineJoin="round"
+              android:fillColor="#00000000"/>
+          </vector>
+          EOF
+          cat > app/src/main/res/mipmap-anydpi-v26/ic_launcher.xml <<'EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+            <background android:drawable="@android:color/black"/>
+            <foreground android:drawable="@drawable/ic_j"/>
+          </adaptive-icon>
+          EOF
+          cat > app/src/main/AndroidManifest.xml <<'EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+            <uses-permission android:name="android.permission.INTERNET"/>
+            <uses-permission android:name="android.permission.RECORD_AUDIO"/>
+            <uses-permission android:name="android.permission.CAMERA"/>
+            <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS"/>
+            <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW"/>
+            <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
+            <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE"/>
+            <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
+            <queries>
+              <intent><action android:name="android.speech.RecognitionService"/></intent>
+            </queries>
+            <application
+              android:label="Joe"
+              android:icon="@mipmap/ic_launcher"
+              android:theme="@android:style/Theme.Material.NoActionBar">
+              <activity
+                android:name=".MainActivity"
+                android:exported="true"
+                android:configChanges="orientation|screenSize|keyboardHidden|keyboard|screenLayout|smallestScreenSize">
+                <intent-filter>
+                  <action android:name="android.intent.action.MAIN"/>
+                  <category android:name="android.intent.category.LAUNCHER"/>
+                </intent-filter>
+              </activity>
+              <service
+                android:name=".OverlayService"
+                android:exported="false"
+                android:foregroundServiceType="microphone"/>
+            </application>
+          </manifest>
+          EOF
+          cat > app/src/main/java/com/joe/translate/AtomView.java <<'EOF'
+          package com.joe.translate;
+
+          import android.animation.ValueAnimator;
+          import android.content.Context;
+          import android.graphics.Canvas;
+          import android.graphics.Color;
+          import android.graphics.Paint;
+          import android.graphics.RadialGradient;
+          import android.graphics.RectF;
+          import android.graphics.Shader;
+          import android.view.View;
+          import android.view.animation.LinearInterpolator;
+
+          public class AtomView extends View {
+            static final int[] COLORS = {
+              Color.parseColor("#3DDC84"),
+              Color.parseColor("#FFD54F"),
+              Color.parseColor("#4FC3F7")
+            };
+            Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+            int core = Color.parseColor("#3DDC84");
+            ValueAnimator spinner;
+
+            public AtomView(Context c) { super(c); }
+
+            public void setCore(int c) {
+              core = c;
+              invalidate();
+            }
+
+            public void spin(boolean on) {
+              if (on) {
+                if (spinner != null) return;
+                spinner = ValueAnimator.ofFloat(0f, 360f);
+                spinner.setDuration(2500);
+                spinner.setRepeatCount(ValueAnimator.INFINITE);
+                spinner.setInterpolator(new LinearInterpolator());
+                spinner.addUpdateListener(a -> setRotation((Float) a.getAnimatedValue()));
+                spinner.start();
+              } else {
+                if (spinner != null) {
+                  spinner.cancel();
+                  spinner = null;
+                }
+                setRotation(0f);
+              }
+            }
+
+            @Override protected void onDraw(Canvas c) {
+              float w = getWidth();
+              float h = getHeight();
+              float cx = w / 2f;
+              float cy = h / 2f;
+              float r = Math.min(w, h) / 2f;
+              float sw = r * 0.06f;
+
+              p.setShader(null);
+              p.setStyle(Paint.Style.FILL);
+              p.setColor(Color.parseColor("#0A0F0D"));
+              c.drawCircle(cx, cy, r - sw, p);
+
+              for (int i = 0; i < 3; i++) {
+                c.save();
+                c.rotate(i * 60f, cx, cy);
+                p.setColor(COLORS[i]);
+                p.setStyle(Paint.Style.STROKE);
+                p.setStrokeWidth(sw);
+                c.drawOval(new RectF(cx - r * 0.72f, cy - r * 0.28f, cx + r * 0.72f, cy + r * 0.28f), p);
+                p.setStyle(Paint.Style.FILL);
+                c.drawCircle(cx + r * 0.72f, cy, r * 0.07f, p);
+                c.restore();
+              }
+
+              p.setStyle(Paint.Style.FILL);
+              p.setShader(new RadialGradient(cx, cy, r * 0.32f, core, core & 0x00FFFFFF, Shader.TileMode.CLAMP));
+              c.drawCircle(cx, cy, r * 0.32f, p);
+              p.setShader(null);
+              p.setColor(core);
+              c.drawCircle(cx, cy, r * 0.13f, p);
+              p.setColor(Color.WHITE);
+              c.drawCircle(cx - r * 0.04f, cy - r * 0.04f, r * 0.04f, p);
+
+              p.setStyle(Paint.Style.STROKE);
+              p.setStrokeWidth(sw);
+              p.setColor(Color.parseColor("#CCFFFFFF"));
+              c.drawCircle(cx, cy, r - sw / 2f, p);
+            }
+          }
+          EOF
+          cat > app/src/main/java/com/joe/translate/MainActivity.java <<'EOF'
+          package com.joe.translate;
+
+          import android.Manifest;
+          import android.app.Activity;
+          import android.content.Intent;
+          import android.content.SharedPreferences;
+          import android.content.pm.PackageManager;
+          import android.graphics.Color;
+          import android.net.Uri;
+          import android.os.Build;
+          import android.os.Bundle;
+          import android.provider.Settings;
+          import android.view.Gravity;
+          import android.view.View;
+          import android.webkit.PermissionRequest;
+          import android.webkit.ValueCallback;
+          import android.webkit.WebChromeClient;
+          import android.webkit.WebSettings;
+          import android.webkit.WebView;
+          import android.webkit.WebViewClient;
+          import android.widget.AdapterView;
+          import android.widget.ArrayAdapter;
+          import android.widget.Button;
+          import android.widget.LinearLayout;
+          import android.widget.Spinner;
+          import android.widget.TextView;
+          import android.widget.Toast;
+
+          public class MainActivity extends Activity {
+            static final String PAGE = "https://nwokoleme.github.io/Joe/";
+            static final String[] NAMES = {"English","Spanish","French","German","Portuguese","Italian","Arabic","Hindi","Chinese","Japanese","Russian","Turkish","Swahili"};
+            static final String[] CODES = {"en","es","fr","de","pt","it","ar","hi","zh","ja","ru","tr","sw"};
+
+            WebView web;
+            Spinner from, to;
+            Button toggle;
+            ValueCallback<Uri[]> fileCallback;
+
+            int dp(int v) { return (int) (v * getResources().getDisplayMetrics().density); }
+
+            void save() {
+              getSharedPreferences("joe", MODE_PRIVATE).edit()
+                .putInt("from", from.getSelectedItemPosition())
+                .putInt("to", to.getSelectedItemPosition()).apply();
+            }
+
+            @Override protected void onCreate(Bundle b) {
+              super.onCreate(b);
+              SharedPreferences sp = getSharedPreferences("joe", MODE_PRIVATE);
+
+              LinearLayout root = new LinearLayout(this);
+              root.setOrientation(LinearLayout.VERTICAL);
+              root.setBackgroundColor(Color.BLACK);
+
+              LinearLayout bar = new LinearLayout(this);
+              bar.setOrientation(LinearLayout.HORIZONTAL);
+              bar.setGravity(Gravity.CENTER_VERTICAL);
+              bar.setPadding(dp(8), dp(4), dp(8), dp(4));
+              bar.setBackgroundColor(Color.parseColor("#111111"));
+
+              AdapterView.OnItemSelectedListener saver = new AdapterView.OnItemSelectedListener() {
+                public void onItemSelected(AdapterView<?> p, View v, int pos, long id) { save(); }
+                public void onNothingSelected(AdapterView<?> p) { }
+              };
+
+              from = new Spinner(this);
+              from.setAdapter(new ArrayAdapter<String>(this, android.R.layout.simple_spinner_dropdown_item, NAMES));
+              from.setSelection(sp.getInt("from", 0));
+              from.setOnItemSelectedListener(saver);
+              bar.addView(from, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+
+              TextView arrow = new TextView(this);
+              arrow.setText("→");
+              arrow.setTextColor(Color.WHITE);
+              arrow.setTextSize(18);
+              bar.addView(arrow);
+
+              to = new Spinner(this);
+              to.setAdapter(new ArrayAdapter<String>(this, android.R.layout.simple_spinner_dropdown_item, NAMES));
+              to.setSelection(sp.getInt("to", 1));
+              to.setOnItemSelectedListener(saver);
+              bar.addView(to, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+
+              toggle = new Button(this);
+              toggle.setAllCaps(false);
+              toggle.setText("Dot on");
+              toggle.setOnClickListener(v -> toggleDot());
+              bar.addView(toggle);
+
+              web = new WebView(this);
+              web.setBackgroundColor(Color.BLACK);
+              WebSettings ws = web.getSettings();
+              ws.setJavaScriptEnabled(true);
+              ws.setDomStorageEnabled(true);
+              ws.setMediaPlaybackRequiresUserGesture(false);
+              ws.setAllowContentAccess(true);
+              web.setWebViewClient(new WebViewClient());
+              web.setWebChromeClient(new WebChromeClient() {
+                @Override public void onPermissionRequest(final PermissionRequest req) {
+                  runOnUiThread(() -> req.grant(req.getResources()));
+                }
+                @Override public boolean onShowFileChooser(WebView w, ValueCallback<Uri[]> cb, FileChooserParams params) {
+                  if (fileCallback != null) fileCallback.onReceiveValue(null);
+                  fileCallback = cb;
+                  try {
+                    startActivityForResult(params.createIntent(), 7);
+                  } catch (Exception ex) {
+                    fileCallback = null;
+                    return false;
+                  }
+                  return true;
+                }
+              });
+
+              root.addView(bar, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+              root.addView(web, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
+              setContentView(root);
+
+              web.loadUrl(PAGE);
+
+              if (Build.VERSION.SDK_INT >= 33) {
+                requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO, Manifest.permission.CAMERA, Manifest.permission.POST_NOTIFICATIONS}, 1);
+              } else {
+                requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO, Manifest.permission.CAMERA}, 1);
+              }
+            }
+
+            @Override protected void onResume() {
+              super.onResume();
+              toggle.setText(OverlayService.running ? "Dot off" : "Dot on");
+            }
+
+            @Override protected void onActivityResult(int req, int res, Intent data) {
+              if (req == 7 && fileCallback != null) {
+                fileCallback.onReceiveValue(WebChromeClient.FileChooserParams.parseResult(res, data));
+                fileCallback = null;
+              } else {
+                super.onActivityResult(req, res, data);
+              }
+            }
+
+            @Override public void onBackPressed() {
+              if (web.canGoBack()) web.goBack(); else super.onBackPressed();
+            }
+
+            void toggleDot() {
+              if (OverlayService.running) {
+                stopService(new Intent(this, OverlayService.class));
+                toggle.setText("Dot on");
+                Toast.makeText(this, "Dot is off", Toast.LENGTH_SHORT).show();
+                return;
+              }
+              save();
+              if (!Settings.canDrawOverlays(this)) {
+                Toast.makeText(this, "Allow Joe to show over other apps, then come back and tap again", Toast.LENGTH_LONG).show();
+                startActivity(new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:" + getPackageName())));
+                return;
+              }
+              if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+                requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO}, 2);
+                return;
+              }
+              startForegroundService(new Intent(this, OverlayService.class));
+              toggle.setText("Dot off");
+              Toast.makeText(this, "Dot is on. Open any app.", Toast.LENGTH_SHORT).show();
+            }
+          }
+          EOF
+          cat > app/src/main/java/com/joe/translate/OverlayService.java <<'EOF'
+          package com.joe.translate;
+
+          import android.app.Notification;
+          import android.app.NotificationChannel;
+          import android.app.NotificationManager;
+          import android.app.Service;
+          import android.content.ClipData;
+          import android.content.ClipboardManager;
+          import android.content.Intent;
+          import android.content.SharedPreferences;
+          import android.content.pm.ServiceInfo;
+          import android.graphics.Color;
+          import android.graphics.PixelFormat;
+          import android.graphics.drawable.GradientDrawable;
+          import android.os.Build;
+          import android.os.Bundle;
+          import android.os.Handler;
+          import android.os.IBinder;
+          import android.os.Looper;
+          import android.speech.RecognitionListener;
+          import android.speech.RecognizerIntent;
+          import android.speech.SpeechRecognizer;
+          import android.speech.tts.TextToSpeech;
+          import android.view.Gravity;
+          import android.view.MotionEvent;
+          import android.view.View;
+          import android.view.WindowManager;
+          import android.widget.Button;
+          import android.widget.LinearLayout;
+          import android.widget.TextView;
+          import android.widget.Toast;
+          import com.google.mlkit.common.model.DownloadConditions;
+          import com.google.mlkit.nl.translate.TranslateLanguage;
+          import com.google.mlkit.nl.translate.Translation;
+          import com.google.mlkit.nl.translate.Translator;
+          import com.google.mlkit.nl.translate.TranslatorOptions;
+          import java.util.ArrayList;
+          import java.util.Locale;
+
+          public class OverlayService extends Service {
+            static boolean running = false;
+            static final int GREEN = Color.parseColor("#3DDC84");
+            static final int RED = Color.parseColor("#FF5252");
+            static final int BLUE = Color.parseColor("#448AFF");
+
+            WindowManager wm;
+            AtomView dot;
+            WindowManager.LayoutParams dotLp;
+            LinearLayout card;
+            WindowManager.LayoutParams cardLp;
+            TextView status, body;
+            SpeechRecognizer sr;
+            TextToSpeech tts;
+            boolean listening = false, cardShown = false, moved = false;
+            String heard = "", translated = "";
+            String fromCode = "en", toCode = "es";
+            float downX, downY;
+            int startX, startY;
+
+            int dp(int v) { return (int) (v * getResources().getDisplayMetrics().density); }
+
+            @Override public IBinder onBind(Intent i) { return null; }
+
+            @Override public void onCreate() {
+              super.onCreate();
+              running = true;
+              NotificationManager nm = getSystemService(NotificationManager.class);
+              nm.createNotificationChannel(new NotificationChannel("joe", "Joe dot", NotificationManager.IMPORTANCE_LOW));
+              Notification n = new Notification.Builder(this, "joe")
+                .setContentTitle("Joe dot is on")
+                .setContentText("Tap the dot to listen")
+                .setSmallIcon(android.R.drawable.ic_btn_speak_now).build();
+              if (Build.VERSION.SDK_INT >= 30) {
+                startForeground(1, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE);
+              } else {
+                startForeground(1, n);
+              }
+              wm = (WindowManager) getSystemService(WINDOW_SERVICE);
+              tts = new TextToSpeech(this, s -> { });
+              buildDot();
+              buildCard();
+            }
+
+            @Override public int onStartCommand(Intent i, int f, int id) {
+              return START_STICKY;
+            }
+
+            void loadLanguages() {
+              SharedPreferences sp = getSharedPreferences("joe", MODE_PRIVATE);
+              fromCode = MainActivity.CODES[sp.getInt("from", 0)];
+              toCode = MainActivity.CODES[sp.getInt("to", 1)];
+            }
+
+            void setDot(int color) {
+              dot.setCore(color);
+              dot.spin(color != GREEN);
+            }
+
+            void buildDot() {
+              dot = new AtomView(this);
+              dot.setCore(GREEN);
+              int size = dp(68);
+              dotLp = new WindowManager.LayoutParams(size, size,
+                WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
+                PixelFormat.TRANSLUCENT);
+              dotLp.gravity = Gravity.TOP | Gravity.START;
+              dotLp.x = dp(8);
+              dotLp.y = dp(300);
+              dot.setOnTouchListener((v, e) -> {
+                switch (e.getAction()) {
+                  case MotionEvent.ACTION_DOWN: {
+                    downX = e.getRawX();
+                    downY = e.getRawY();
+                    startX = dotLp.x;
+                    startY = dotLp.y;
+                    moved = false;
+                    return true;
+                  }
+                  case MotionEvent.ACTION_MOVE: {
+                    float mx = e.getRawX() - downX;
+                    float my = e.getRawY() - downY;
+                    if (Math.abs(mx) > dp(8) || Math.abs(my) > dp(8)) moved = true;
+                    if (moved) {
+                      dotLp.x = startX + (int) mx;
+                      dotLp.y = startY + (int) my;
+                      wm.updateViewLayout(dot, dotLp);
+                    }
+                    return true;
+                  }
+                  case MotionEvent.ACTION_UP: {
+                    if (!moved) onDotTap();
+                    return true;
+                  }
+                }
+                return false;
+              });
+              wm.addView(dot, dotLp);
+            }
+
+            Button btn(String t, View.OnClickListener l) {
+              Button b = new Button(this);
+              b.setText(t);
+              b.setAllCaps(false);
+              b.setTextColor(Color.WHITE);
+              GradientDrawable g = new GradientDrawable();
+              g.setColor(Color.parseColor("#333333"));
+              g.setCornerRadius(dp(12));
+              b.setBackground(g);
+              LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+              lp.setMargins(dp(4), 0, dp(4), 0);
+              b.setLayoutParams(lp);
+              b.setOnClickListener(l);
+              return b;
+            }
+
+            void buildCard() {
+              card = new LinearLayout(this);
+              card.setOrientation(LinearLayout.VERTICAL);
+              card.setPadding(dp(16), dp(14), dp(16), dp(12));
+              GradientDrawable bg = new GradientDrawable();
+              bg.setColor(Color.parseColor("#F2121212"));
+              bg.setCornerRadius(dp(18));
+              bg.setStroke(dp(1), Color.parseColor("#555555"));
+              card.setBackground(bg);
+              status = new TextView(this);
+              status.setTextColor(Color.parseColor("#AAAAAA"));
+              status.setTextSize(13);
+              body = new TextView(this);
+              body.setTextColor(Color.WHITE);
+              body.setTextSize(20);
+              body.setPadding(0, dp(6), 0, dp(10));
+              LinearLayout row = new LinearLayout(this);
+              row.setOrientation(LinearLayout.HORIZONTAL);
+              row.addView(btn("Copy", v -> {
+                String t = translated.isEmpty() ? body.getText().toString() : translated;
+                ClipboardManager cm = (ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+                cm.setPrimaryClip(ClipData.newPlainText("Joe", t));
+                Toast.makeText(this, "Copied", Toast.LENGTH_SHORT).show();
+              }));
+              row.addView(btn("Say it", v -> speak()));
+              row.addView(btn("Close", v -> hideCard()));
+              card.addView(status);
+              card.addView(body);
+              card.addView(row);
+              int w = getResources().getDisplayMetrics().widthPixels - dp(32);
+              cardLp = new WindowManager.LayoutParams(w, WindowManager.LayoutParams.WRAP_CONTENT,
+                WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
+                PixelFormat.TRANSLUCENT);
+              cardLp.gravity = Gravity.TOP | Gravity.CENTER_HORIZONTAL;
+              cardLp.y = dp(80);
+            }
+
+            void showCard(String st, String text) {
+              if (!cardShown) {
+                wm.addView(card, cardLp);
+                cardShown = true;
+              }
+              status.setText(st);
+              body.setText(text);
+            }
+
+            void hideCard() {
+              if (listening) {
+                listening = false;
+                killRecognizer();
+                setDot(GREEN);
+              }
+              if (cardShown) {
+                wm.removeView(card);
+                cardShown = false;
+              }
+            }
+
+            void speak() {
+              if (translated.isEmpty()) return;
+              tts.setLanguage(new Locale(toCode));
+              tts.speak(translated, TextToSpeech.QUEUE_FLUSH, null, "joe");
+            }
+
+            void onDotTap() {
+              if (listening) {
+                setDot(BLUE);
+                status.setText("Translating...");
+                if (sr != null) sr.stopListening();
+              } else {
+                startListening();
+              }
+            }
+
+            void killRecognizer() {
+              final SpeechRecognizer old = sr;
+              sr = null;
+              if (old != null) {
+                new Handler(Looper.getMainLooper()).post(() -> {
+                  try { old.destroy(); } catch (Exception ex) { }
+                });
+              }
+            }
+
+            String first(Bundle b) {
+              ArrayList<String> l = b == null ? null : b.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);
+              return (l == null || l.isEmpty()) ? "" : l.get(0);
+            }
+
+            void startListening() {
+              loadLanguages();
+              if (!SpeechRecognizer.isRecognitionAvailable(this)) {
+                showCard("Problem", "This phone has no speech listener. Install or update the Google app.");
+                return;
+              }
+              killRecognizer();
+              heard = "";
+              translated = "";
+              listening = true;
+              setDot(RED);
+              showCard("Listening. Tap the dot again to translate.", "");
+              sr = SpeechRecognizer.createSpeechRecognizer(this);
+              sr.setRecognitionListener(new RecognitionListener() {
+                public void onReadyForSpeech(Bundle b) { }
+                public void onBeginningOfSpeech() { }
+                public void onRmsChanged(float v) { }
+                public void onBufferReceived(byte[] b) { }
+                public void onEndOfSpeech() { }
+                public void onEvent(int t, Bundle b) { }
+                public void onPartialResults(Bundle b) {
+                  String s = first(b);
+                  if (!s.isEmpty()) {
+                    heard = s;
+                    body.setText(s);
+                  }
+                }
+                public void onResults(Bundle b) {
+                  String s = first(b);
+                  if (!s.isEmpty()) heard = s;
+                  done();
+                }
+                public void onError(int err) { done(); }
+              });
+              Intent i = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
+              i.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
+              i.putExtra(RecognizerIntent.EXTRA_LANGUAGE, fromCode);
+              i.putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true);
+              sr.startListening(i);
+            }
+
+            void done() {
+              if (!listening) return;
+              listening = false;
+              killRecognizer();
+              if (heard.isEmpty()) {
+                setDot(GREEN);
+                showCard("Heard nothing", "Tap the dot and try again.");
+                return;
+              }
+              translate(heard);
+            }
+
+            void translate(final String text) {
+              setDot(BLUE);
+              showCard("Heard: " + text, "Translating... (first time can take a few minutes)");
+              String src = TranslateLanguage.fromLanguageTag(fromCode);
+              String dst = TranslateLanguage.fromLanguageTag(toCode);
+              if (src == null || dst == null) {
+                setDot(GREEN);
+                showCard("Problem", "This language is not supported.");
+                return;
+              }
+              if (src.equals(dst)) {
+                translated = text;
+                setDot(GREEN);
+                showCard("Heard: " + text, text);
+                return;
+              }
+              final Translator t = Translation.getClient(new TranslatorOptions.Builder()
+                .setSourceLanguage(src).setTargetLanguage(dst).build());
+              t.downloadModelIfNeeded(new DownloadConditions.Builder().build())
+                .addOnSuccessListener(x -> t.translate(text)
+                  .addOnSuccessListener(r -> {
+                    translated = r;
+                    setDot(GREEN);
+                    showCard("Heard: " + text, r);
+                    t.close();
+                  })
+                  .addOnFailureListener(e -> {
+                    setDot(GREEN);
+                    showCard("Problem", "Could not translate. Try again.");
+                    t.close();
+                  }))
+                .addOnFailureListener(e -> {
+                  setDot(GREEN);
+                  showCard("Problem", "Could not get the language. Turn on internet and try again.");
+                  t.close();
+                });
+            }
+
+            @Override public void onDestroy() {
+              super.onDestroy();
+              running = false;
+              dot.spin(false);
+              killRecognizer();
+              try { wm.removeView(dot); } catch (Exception ex) { }
+              try { if (cardShown) wm.removeView(card); } catch (Exception ex) { }
+              if (tts != null) tts.shutdown();
+            }
+          }
+          EOF
+      - name: Build the app
+        run: gradle assembleDebug --no-daemon
+      - name: Publish the app file
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release delete latest -y --cleanup-tag || true
+          gh release create latest app/build/outputs/apk/debug/app-debug.apk --title "Joe app" --notes "Joe Android app"
